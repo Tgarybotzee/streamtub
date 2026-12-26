@@ -3,6 +3,7 @@
 import React, { Suspense, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, ExternalLink, Maximize2 } from "lucide-react";
+import { AdSlot } from "@/components/AdSlot";
 import { StreamTubLoader } from "@/components/StreamTubLogo";
 
 function WatchPlayerContent() {
@@ -87,6 +88,9 @@ function WatchPlayerContent() {
       <p className="text-center text-xs text-st-muted">
         If the embedded frame stays blank due to host restrictions, tap &ldquo;Open Player Tab&rdquo; above to play directly.
       </p>
+
+      {/* Ad Placement 8: Watch Player */}
+      <AdSlot id="watch_player" />
     </div>
   );
 }

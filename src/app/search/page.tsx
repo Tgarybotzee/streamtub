@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { Search as SearchIcon, Trash2, X } from "lucide-react";
+import { AdSlot } from "@/components/AdSlot";
 import { PosterCard } from "@/components/PosterCard";
 import { StreamTubLoader } from "@/components/StreamTubLogo";
 import { useStreamTub } from "@/components/StreamTubProvider";
@@ -104,6 +105,9 @@ export default function SearchPage() {
           Search
         </button>
       </form>
+
+      {/* Ad Placement 5: Search Top */}
+      <AdSlot id="search_top" />
 
       {!searchedOnce && recent.length > 0 ? (
         <div className="space-y-3">

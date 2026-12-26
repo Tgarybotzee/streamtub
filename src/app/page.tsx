@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight, Info, Megaphone, Play } from "lucide-react";
+import { AdSlot } from "@/components/AdSlot";
 import { useStreamTub } from "@/components/StreamTubProvider";
 import { HeroSkeleton, PosterCard, RowSkeleton } from "@/components/PosterCard";
 import { customItemToMediaItem } from "@/lib/storage";
@@ -273,6 +274,9 @@ export default function HomePage() {
         />
       ) : null}
 
+      {/* Ad Placement 1: Home Top */}
+      <AdSlot id="home_top" />
+
       {/* Quick Category Strip */}
       <div className="flex gap-2 overflow-x-auto no-scrollbar py-1">
         {QUICK_PILLS.map((pill) => (
@@ -321,27 +325,35 @@ export default function HomePage() {
       ) : null}
 
       {/* 12 Catalog Rows */}
-      {CATALOG_ROWS.map((row) => {
+      {CATALOG_ROWS.map((row, rowIdx) => {
         const items = (rowsData[row.id] || []).filter((i) => !disabledSet.has(i.id));
         const isLoading = loadingMap[row.id];
-        if (!isLoading && items.length === 0) return null;
         return (
-          <section key={row.id} className="space-y-3">
-            <SectionHeading title={row.title} seeAllHref={row.seeAllHref} />
-            {isLoading ? (
-              <RowSkeleton />
-            ) : (
-              <div className="flex gap-3 overflow-x-auto no-scrollbar pb-2">
-                {items.map((item) => (
-                  <div key={`${row.id}_${item.id}`} className="w-[126px] sm:w-[152px] shrink-0">
-                    <PosterCard item={item} />
+          <React.Fragment key={row.id}>
+            {!isLoading && items.length === 0 ? null : (
+              <section className="space-y-3">
+                <SectionHeading title={row.title} seeAllHref={row.seeAllHref} />
+                {isLoading ? (
+                  <RowSkeleton />
+                ) : (
+                  <div className="flex gap-3 overflow-x-auto no-scrollbar pb-2">
+                    {items.map((item) => (
+                      <div key={`${row.id}_${item.id}`} className="w-[126px] sm:w-[152px] shrink-0">
+                        <PosterCard item={item} />
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
+                )}
+              </section>
             )}
-          </section>
+            {/* Ad Placement 2: Home Mid */}
+            {rowIdx === 5 ? <AdSlot id="home_mid" /> : null}
+          </React.Fragment>
         );
       })}
+
+      {/* Ad Placement 3: Home Bottom */}
+      <AdSlot id="home_bottom" />
     </div>
   );
 }

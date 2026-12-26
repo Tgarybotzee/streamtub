@@ -18,6 +18,8 @@ import {
   type Database,
 } from "firebase/database";
 import type {
+  AdSlotId,
+  AdsConfig,
   BroadcastNotification,
   CustomCatalogItem,
   CustomEpisodeItem,
@@ -96,6 +98,35 @@ export const DEFAULT_POPUP_CONFIG: PopupConfig = {
   version: 0,
 };
 
+export const ALL_AD_SLOTS: AdSlotId[] = [
+  "home_top",
+  "home_mid",
+  "home_bottom",
+  "browse_top",
+  "search_top",
+  "movie_detail",
+  "series_detail",
+  "watch_player",
+];
+
+export const DEFAULT_ADS_CONFIG: AdsConfig = {
+  enabled: true,
+  maxPerUser: 2,
+  maxPlacements: 8,
+  firstOpenOnly: true,
+  cooldownHours: 0,
+  swEnabled: true,
+  swDomain: "5gvci.com",
+  swZoneId: "12570155",
+  tagScriptEnabled: true,
+  tagScriptUrl: "https://quge5.com/88/tag.min.js",
+  tagZoneId: "327586",
+  enabledSlots: ALL_AD_SLOTS,
+  customBannerUrl: "",
+  customClickUrl: "",
+  campaignVersion: 1,
+};
+
 function getOrCreateFallbackUid(): string {
   if (typeof window === "undefined") return "web_ssr";
   const existing = window.localStorage.getItem("streamtub_web_uid");
@@ -167,10 +198,34 @@ function getWebNetworkSnapshot(): { internetConnected: boolean; networkType: str
   return { internetConnected: online, networkType: label };
 }
 
+function getWebEnvInfo() {
+  if (typeof window === "undefined") {
+    return {
+      webOrigin: "",
+      currentPath: "/",
+      referrer: "Direct",
+      screenResolution: "",
+      language: "",
+      timezone: "",
+      userAgent: "",
+    };
+  }
+  return {
+    webOrigin: window.location.origin || "",
+    currentPath: window.location.pathname || "/",
+    referrer: document.referrer || "Direct",
+    screenResolution: `${window.screen?.width || 0}x${window.screen?.height || 0}`,
+    language: navigator.language || "",
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "",
+    userAgent: (navigator.userAgent || "").slice(0, 220),
+  };
+}
+
 export async function syncWebUserSession(uid: string, isAnonymousAuth: boolean): Promise<() => void> {
   const { db } = getFirebaseClients();
   const userRef = ref(db, `users/${uid}`);
   const net = getWebNetworkSnapshot();
+  const env = getWebEnvInfo();
   const deviceModel = getBrowserAndOsLabel();
   const now = Date.now();
 
@@ -179,6 +234,7 @@ export async function syncWebUserSession(uid: string, isAnonymousAuth: boolean):
     if (!snap.exists()) {
       await set(userRef, {
         uid,
+        platform: "web",
         authType: isAnonymousAuth ? "anonymous" : "fallback",
         firstSeen: now,
         lastSeen: now,
@@ -193,6 +249,13 @@ export async function syncWebUserSession(uid: string, isAnonymousAuth: boolean):
         networkMetered: false,
         hasInternetPermission: true,
         hasNetworkStatePermission: true,
+        webOrigin: env.webOrigin,
+        currentPath: env.currentPath,
+        referrer: env.referrer,
+        screenResolution: env.screenResolution,
+        language: env.language,
+        timezone: env.timezone,
+        userAgent: env.userAgent,
         visits: 1,
         pageViews: 0,
         titlesViewed: 0,
@@ -206,8 +269,13 @@ export async function syncWebUserSession(uid: string, isAnonymousAuth: boolean):
         totalUsers: increment(1),
         totalVisits: increment(1),
       });
+      await update(ref(db, "web_stats"), {
+        totalWebUsers: increment(1),
+        totalWebVisits: increment(1),
+      });
     } else {
       await update(userRef, {
+        platform: "web",
         lastSeen: now,
         online: true,
         appStatus: "installed",
@@ -216,15 +284,25 @@ export async function syncWebUserSession(uid: string, isAnonymousAuth: boolean):
         deviceModel,
         internetConnected: net.internetConnected,
         networkType: net.networkType,
+        webOrigin: env.webOrigin,
+        currentPath: env.currentPath,
+        referrer: env.referrer,
+        screenResolution: env.screenResolution,
+        language: env.language,
+        timezone: env.timezone,
+        userAgent: env.userAgent,
         visits: increment(1),
       });
       await update(ref(db, "stats"), { totalVisits: increment(1) });
+      await update(ref(db, "web_stats"), { totalWebVisits: increment(1) });
     }
 
     await set(push(ref(db, `sessions/${uid}`)), {
       startedAt: now,
       appVersion: WEB_APP_VERSION_NAME,
       deviceModel,
+      platform: "web",
+      webOrigin: env.webOrigin,
     });
   } catch {
     // non-fatal telemetry failure
@@ -308,6 +386,71 @@ export function subscribePopupConfig(onPopup: (popup: PopupConfig) => void): () 
       version: Number(v.version || 0),
     });
   });
+}
+
+export function subscribeAdsConfig(onAds: (ads: AdsConfig) => void): () => void {
+  const { db } = getFirebaseClients();
+  return onValue(ref(db, "ads_config"), (snap) => {
+    if (!snap.exists()) {
+      onAds(DEFAULT_ADS_CONFIG);
+      return;
+    }
+    const v = snap.val() || {};
+    const toList = (raw: unknown): AdSlotId[] => {
+      const validSet = new Set<string>(ALL_AD_SLOTS);
+      const list = Array.isArray(raw)
+        ? raw.map(String)
+        : raw && typeof raw === "object"
+          ? Object.values(raw as Record<string, unknown>).map(String)
+          : typeof raw === "string"
+            ? raw.split(",")
+            : [];
+      return list
+        .map((s) => s.trim())
+        .filter((s): s is AdSlotId => validSet.has(s))
+        .slice(0, 8);
+    };
+
+    const parsedSlots = toList(v.enabledSlots);
+    onAds({
+      enabled: v.enabled === undefined ? true : Boolean(v.enabled),
+      maxPerUser: Math.max(0, Number(v.maxPerUser ?? 2)),
+      maxPlacements: Math.min(8, Math.max(1, Number(v.maxPlacements ?? 8))),
+      firstOpenOnly: v.firstOpenOnly === undefined ? true : Boolean(v.firstOpenOnly),
+      cooldownHours: Math.max(0, Number(v.cooldownHours ?? 0)),
+      swEnabled: v.swEnabled === undefined ? true : Boolean(v.swEnabled),
+      swDomain: String(v.swDomain || "5gvci.com"),
+      swZoneId: String(v.swZoneId || "12570155"),
+      tagScriptEnabled: v.tagScriptEnabled === undefined ? true : Boolean(v.tagScriptEnabled),
+      tagScriptUrl: String(v.tagScriptUrl || "https://quge5.com/88/tag.min.js"),
+      tagZoneId: String(v.tagZoneId || "327586"),
+      enabledSlots: parsedSlots.length ? parsedSlots : ALL_AD_SLOTS,
+      customBannerUrl: String(v.customBannerUrl || ""),
+      customClickUrl: String(v.customClickUrl || ""),
+      campaignVersion: Number(v.campaignVersion ?? 1),
+    });
+  });
+}
+
+export async function recordAdImpressionRtdb(uid: string, slotId: string) {
+  try {
+    const { db } = getFirebaseClients();
+    const now = Date.now();
+    await update(ref(db, "web_stats"), { totalWebAdImpressions: increment(1) });
+    await set(push(ref(db, `events/${uid}`)), {
+      type: "ad_impression",
+      at: now,
+      payload: { platform: "web", slot: slotId },
+    });
+    await set(push(ref(db, "recent_activity")), {
+      uid,
+      type: "ad_impression",
+      at: now,
+      payload: { platform: "web", slot: slotId },
+    });
+  } catch {
+    // non-fatal
+  }
 }
 
 export function subscribeBlocked(uid: string, onBlocked: (blocked: boolean) => void): () => void {
@@ -423,8 +566,12 @@ export async function recordPageViewRtdb(uid: string, screen: string, params: Re
     const { db } = getFirebaseClients();
     const now = Date.now();
     const net = getWebNetworkSnapshot();
+    const env = getWebEnvInfo();
     await update(ref(db, `users/${uid}`), {
+      platform: "web",
       lastScreen: screen,
+      currentPath: params.path || env.currentPath,
+      webOrigin: env.webOrigin,
       lastSeen: now,
       internetConnected: net.internetConnected,
       networkType: net.networkType,
@@ -435,9 +582,10 @@ export async function recordPageViewRtdb(uid: string, screen: string, params: Re
       uid,
       type: "page_view",
       at: now,
-      payload: { screen, ...params },
+      payload: { screen, platform: "web", ...params },
     });
     await update(ref(db, "stats"), { totalPageViews: increment(1) });
+    await update(ref(db, "web_stats"), { totalWebPageViews: increment(1) });
   } catch {
     // non-fatal
   }
@@ -451,18 +599,22 @@ export async function recordEventRtdb(
   try {
     const { db } = getFirebaseClients();
     const now = Date.now();
-    await set(push(ref(db, `events/${uid}`)), { type, at: now, payload });
-    await set(push(ref(db, "recent_activity")), { uid, type, at: now, payload });
+    const taggedPayload = { platform: "web", ...payload };
+    await set(push(ref(db, `events/${uid}`)), { type, at: now, payload: taggedPayload });
+    await set(push(ref(db, "recent_activity")), { uid, type, at: now, payload: taggedPayload });
 
     if (type === "view") {
       await update(ref(db, `users/${uid}`), { titlesViewed: increment(1), lastSeen: now });
       await update(ref(db, "stats"), { totalViews: increment(1) });
+      await update(ref(db, "web_stats"), { totalWebViews: increment(1) });
     } else if (type === "search") {
       await update(ref(db, `users/${uid}`), { searches: increment(1), lastSeen: now });
       await update(ref(db, "stats"), { totalSearches: increment(1) });
+      await update(ref(db, "web_stats"), { totalWebSearches: increment(1) });
     } else if (type === "watch_click") {
       await update(ref(db, `users/${uid}`), { watchClicks: increment(1), lastSeen: now });
       await update(ref(db, "stats"), { totalWatchClicks: increment(1) });
+      await update(ref(db, "web_stats"), { totalWebWatchClicks: increment(1) });
     }
   } catch {
     // non-fatal

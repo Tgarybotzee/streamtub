@@ -217,6 +217,34 @@ export interface BroadcastNotification {
   createdAt: number;
 }
 
+export type AdSlotId =
+  | "home_top"
+  | "home_mid"
+  | "home_bottom"
+  | "browse_top"
+  | "search_top"
+  | "movie_detail"
+  | "series_detail"
+  | "watch_player";
+
+export interface AdsConfig {
+  enabled: boolean;
+  maxPerUser: number;
+  maxPlacements: number;
+  firstOpenOnly: boolean;
+  cooldownHours: number;
+  swEnabled: boolean;
+  swDomain: string;
+  swZoneId: string;
+  tagScriptEnabled: boolean;
+  tagScriptUrl: string;
+  tagZoneId: string;
+  enabledSlots: AdSlotId[];
+  customBannerUrl: string;
+  customClickUrl: string;
+  campaignVersion: number;
+}
+
 export interface WatchlistEntry {
   id: string;
   title: string;

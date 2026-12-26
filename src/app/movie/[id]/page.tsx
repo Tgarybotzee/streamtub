@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Bookmark, BookmarkCheck, Play, Share2, Star } from "lucide-react";
+import { AdSlot } from "@/components/AdSlot";
 import { StreamTubLoader } from "@/components/StreamTubLogo";
 import { useStreamTub } from "@/components/StreamTubProvider";
 import { customItemToMovieDetail } from "@/lib/storage";
@@ -263,6 +264,9 @@ export default function MovieDetailPage() {
             <p className="text-sm text-st-text/85 leading-relaxed">{movie.overview}</p>
           </div>
         ) : null}
+
+        {/* Ad Placement 6: Movie Detail */}
+        <AdSlot id="movie_detail" />
 
         {movie.cast.length > 0 ? (
           <div className="space-y-3">

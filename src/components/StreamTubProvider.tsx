@@ -3,12 +3,15 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import {
+  DEFAULT_ADS_CONFIG,
   DEFAULT_POPUP_CONFIG,
   DEFAULT_USER_CONFIG,
   deleteAllUserDataRtdb,
   ensureSignedIn,
+  recordAdImpressionRtdb,
   recordEventRtdb,
   recordPageViewRtdb,
+  subscribeAdsConfig,
   subscribeBlocked,
   subscribeCustomCatalog,
   subscribeNotifications,
@@ -29,8 +32,11 @@ import {
   pushRecentlyViewed,
   saveSeenNotifIds,
   saveWatchlist,
+  tryConsumeAdExposure,
 } from "@/lib/storage";
 import type {
+  AdSlotId,
+  AdsConfig,
   BroadcastNotification,
   CustomCatalogItem,
   MediaItem,
@@ -43,6 +49,9 @@ interface StreamTubContextValue {
   uid: string | null;
   config: UserConfig;
   popup: PopupConfig;
+  adsConfig: AdsConfig;
+  adsActiveForView: boolean;
+  canRenderAdSlot: (slotId: AdSlotId) => boolean;
   customCatalog: CustomCatalogItem[];
   isBlocked: boolean;
   activeAlert: BroadcastNotification | null;
@@ -67,11 +76,24 @@ interface StreamTubContextValue {
 
 const StreamTubContext = createContext<StreamTubContextValue | null>(null);
 
+function routeSlotsForPath(pathname: string): AdSlotId[] {
+  if (pathname === "/") return ["home_top", "home_mid", "home_bottom"];
+  if (pathname.startsWith("/browse")) return ["browse_top"];
+  if (pathname.startsWith("/search")) return ["search_top"];
+  if (pathname.startsWith("/movie/")) return ["movie_detail"];
+  if (pathname.startsWith("/series/")) return ["series_detail"];
+  if (pathname.startsWith("/watch")) return ["watch_player"];
+  return [];
+}
+
 export function StreamTubProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [uid, setUid] = useState<string | null>(null);
   const [config, setConfig] = useState<UserConfig>(DEFAULT_USER_CONFIG);
   const [popup, setPopup] = useState<PopupConfig>(DEFAULT_POPUP_CONFIG);
+  const [adsConfig, setAdsConfig] = useState<AdsConfig>(DEFAULT_ADS_CONFIG);
+  const [adsReady, setAdsReady] = useState(false);
+  const [adsActiveForView, setAdsActiveForView] = useState(false);
   const [customCatalog, setCustomCatalog] = useState<CustomCatalogItem[]>([]);
   const [isBlocked, setIsBlocked] = useState(false);
   const [activeAlert, setActiveAlert] = useState<BroadcastNotification | null>(null);
@@ -82,6 +104,7 @@ export function StreamTubProvider({ children }: { children: React.ReactNode }) {
   const [recentlyViewed, setRecentlyViewed] = useState<MediaItem[]>([]);
   const [notifPermission, setNotifPermission] = useState<NotificationPermission | "unsupported">("default");
   const lastTrackedPathRef = useRef<string>("");
+  const unlockedAdViewRef = useRef<{ path: string; campaign: number } | null>(null);
 
   useEffect(() => {
     setWatchlist(loadWatchlist());
@@ -107,6 +130,12 @@ export function StreamTubProvider({ children }: { children: React.ReactNode }) {
 
       unsubs.push(subscribeUserConfig((cfg) => setConfig(cfg)));
       unsubs.push(subscribePopupConfig((p) => setPopup(p)));
+      unsubs.push(
+        subscribeAdsConfig((ads) => {
+          setAdsConfig(ads);
+          setAdsReady(true);
+        }),
+      );
       unsubs.push(subscribeCustomCatalog((items) => setCustomCatalog(items)));
       unsubs.push(subscribeBlocked(resolvedUid, (b) => setIsBlocked(b)));
       unsubs.push(
@@ -285,10 +314,129 @@ export function StreamTubProvider({ children }: { children: React.ReactNode }) {
     setNotifPermission(perm);
   }, []);
 
+  useEffect(() => {
+    const t = window.setTimeout(() => setAdsReady(true), 2500);
+    return () => window.clearTimeout(t);
+  }, []);
+
+  const allowedSlotSet = useMemo(() => {
+    const maxSlots = Math.min(8, Math.max(1, adsConfig.maxPlacements || 8));
+    return new Set<AdSlotId>(adsConfig.enabledSlots.slice(0, maxSlots));
+  }, [adsConfig.enabledSlots, adsConfig.maxPlacements]);
+
+  useEffect(() => {
+    if (!adsReady || typeof window === "undefined") return;
+
+    const cleanupScripts = () => {
+      document.getElementById("streamtub-quge5-tag")?.remove();
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker
+          .getRegistrations()
+          .then((regs) => {
+            regs.forEach((r) => {
+              if (r.active?.scriptURL?.includes("/sw.js") || r.installing?.scriptURL?.includes("/sw.js")) {
+                r.unregister().catch(() => {});
+              }
+            });
+          })
+          .catch(() => {});
+      }
+    };
+
+    if (!adsConfig.enabled || adsConfig.maxPerUser <= 0) {
+      unlockedAdViewRef.current = null;
+      setAdsActiveForView(false);
+      cleanupScripts();
+      return;
+    }
+
+    const pageSlots = routeSlotsForPath(pathname || "/");
+    const hasSlotHere = pageSlots.some((s) => allowedSlotSet.has(s));
+    if (!hasSlotHere) {
+      setAdsActiveForView(false);
+      return;
+    }
+
+    const currentUnlocked = unlockedAdViewRef.current;
+    const alreadyUnlockedThisView =
+      currentUnlocked !== null &&
+      currentUnlocked.path === pathname &&
+      currentUnlocked.campaign === adsConfig.campaignVersion;
+
+    if (!alreadyUnlockedThisView) {
+      const verdict = tryConsumeAdExposure({
+        enabled: adsConfig.enabled,
+        maxPerUser: adsConfig.maxPerUser,
+        firstOpenOnly: adsConfig.firstOpenOnly,
+        cooldownHours: adsConfig.cooldownHours,
+        campaignVersion: adsConfig.campaignVersion,
+      });
+      if (!verdict.allowed) {
+        setAdsActiveForView(false);
+        cleanupScripts();
+        return;
+      }
+      unlockedAdViewRef.current = { path: pathname, campaign: adsConfig.campaignVersion };
+      if (uid) {
+        const primarySlot = pageSlots.find((s) => allowedSlotSet.has(s)) || "home_top";
+        recordAdImpressionRtdb(uid, primarySlot);
+      }
+    }
+
+    setAdsActiveForView(true);
+
+    if (adsConfig.swEnabled && "serviceWorker" in navigator) {
+      const swParams = new URLSearchParams({
+        domain: adsConfig.swDomain || "5gvci.com",
+        zone: adsConfig.swZoneId || "12570155",
+      });
+      navigator.serviceWorker
+        .register(`/sw.js?${swParams.toString()}`, { scope: "/" })
+        .catch(() => {});
+    } else if ("serviceWorker" in navigator) {
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => {
+          regs.forEach((r) => {
+            if (r.active?.scriptURL?.includes("/sw.js")) r.unregister().catch(() => {});
+          });
+        })
+        .catch(() => {});
+    }
+
+    if (adsConfig.tagScriptEnabled && adsConfig.tagScriptUrl) {
+      const existing = document.getElementById("streamtub-quge5-tag") as HTMLScriptElement | null;
+      const targetZone = adsConfig.tagZoneId || "327586";
+      if (!existing || existing.src !== adsConfig.tagScriptUrl || existing.getAttribute("data-zone") !== targetZone) {
+        existing?.remove();
+        const s = document.createElement("script");
+        s.id = "streamtub-quge5-tag";
+        s.src = adsConfig.tagScriptUrl;
+        s.setAttribute("data-zone", targetZone);
+        s.async = true;
+        s.setAttribute("data-cfasync", "false");
+        document.body.appendChild(s);
+      }
+    } else {
+      document.getElementById("streamtub-quge5-tag")?.remove();
+    }
+  }, [adsReady, pathname, adsConfig, allowedSlotSet, uid]);
+
+  const canRenderAdSlot = useCallback(
+    (slotId: AdSlotId) => {
+      if (!adsConfig.enabled || !adsActiveForView) return false;
+      return allowedSlotSet.has(slotId);
+    },
+    [adsConfig.enabled, adsActiveForView, allowedSlotSet],
+  );
+
   const value: StreamTubContextValue = {
     uid,
     config,
     popup,
+    adsConfig,
+    adsActiveForView,
+    canRenderAdSlot,
     customCatalog,
     isBlocked,
     activeAlert,

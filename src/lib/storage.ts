@@ -258,3 +258,74 @@ export function normalizeDeepLinkToPath(raw: string): string {
   if (t.startsWith("http://") || t.startsWith("https://")) return t;
   return "/";
 }
+
+const ADS_STATE_KEY = "streamtub_ads_state_v1";
+const ADS_SESSION_RESET_KEY = "streamtub_ads_session_started_v1";
+
+export interface AdsExposureState {
+  campaignVersion: number;
+  count: number;
+  lastShownAt: number;
+}
+
+export function loadAdsExposureState(campaignVersion: number): AdsExposureState {
+  if (typeof window === "undefined") return { campaignVersion, count: 0, lastShownAt: 0 };
+  try {
+    const raw = window.localStorage.getItem(ADS_STATE_KEY);
+    if (!raw) return { campaignVersion, count: 0, lastShownAt: 0 };
+    const parsed = JSON.parse(raw) as Partial<AdsExposureState>;
+    if (Number(parsed.campaignVersion ?? 0) !== campaignVersion) {
+      return { campaignVersion, count: 0, lastShownAt: 0 };
+    }
+    return {
+      campaignVersion,
+      count: Math.max(0, Number(parsed.count || 0)),
+      lastShownAt: Math.max(0, Number(parsed.lastShownAt || 0)),
+    };
+  } catch {
+    return { campaignVersion, count: 0, lastShownAt: 0 };
+  }
+}
+
+export function tryConsumeAdExposure(opts: {
+  enabled: boolean;
+  maxPerUser: number;
+  firstOpenOnly: boolean;
+  cooldownHours: number;
+  campaignVersion: number;
+}): { allowed: boolean; count: number } {
+  if (typeof window === "undefined" || !opts.enabled || opts.maxPerUser <= 0) {
+    return { allowed: false, count: 0 };
+  }
+  let state = loadAdsExposureState(opts.campaignVersion);
+  const now = Date.now();
+
+  if (!opts.firstOpenOnly) {
+    if (opts.cooldownHours > 0) {
+      const cooldownMs = opts.cooldownHours * 3600_000;
+      if (state.lastShownAt > 0 && now - state.lastShownAt >= cooldownMs) {
+        state = { campaignVersion: opts.campaignVersion, count: 0, lastShownAt: 0 };
+      }
+    } else if (!window.sessionStorage.getItem(ADS_SESSION_RESET_KEY)) {
+      window.sessionStorage.setItem(ADS_SESSION_RESET_KEY, "1");
+      state = { campaignVersion: opts.campaignVersion, count: 0, lastShownAt: 0 };
+    }
+  }
+
+  if (state.count >= opts.maxPerUser) {
+    return { allowed: false, count: state.count };
+  }
+
+  const next: AdsExposureState = {
+    campaignVersion: opts.campaignVersion,
+    count: state.count + 1,
+    lastShownAt: now,
+  };
+  try {
+    window.localStorage.setItem(ADS_STATE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore quota errors
+  }
+  return { allowed: true, count: next.count };
+}
+

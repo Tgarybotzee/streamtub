@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Bookmark, BookmarkCheck, Play } from "lucide-react";
+import { AdSlot } from "@/components/AdSlot";
 import { StreamTubLoader } from "@/components/StreamTubLogo";
 import { useStreamTub } from "@/components/StreamTubProvider";
 import { customItemToSeriesDetail } from "@/lib/storage";
@@ -207,6 +208,9 @@ export default function SeriesDetailPage() {
             <p className="text-sm text-st-text/85 leading-relaxed">{series.description}</p>
           </div>
         ) : null}
+
+        {/* Ad Placement 7: Series Detail */}
+        <AdSlot id="series_detail" />
 
         <div className="space-y-3">
           <h2 className="text-base font-extrabold text-white">Episodes</h2>

@@ -2,6 +2,7 @@
 
 import React, { Suspense, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { AdSlot } from "@/components/AdSlot";
 import { PosterCard } from "@/components/PosterCard";
 import { StreamTubLoader } from "@/components/StreamTubLogo";
 import { useStreamTub } from "@/components/StreamTubProvider";
@@ -146,6 +147,9 @@ function BrowseContent() {
           onSelect={(v) => updateParam("genre", v)}
         />
       </div>
+
+      {/* Ad Placement 4: Browse Top */}
+      <AdSlot id="browse_top" />
 
       {loading ? (
         <StreamTubLoader label="Loading catalog..." />
